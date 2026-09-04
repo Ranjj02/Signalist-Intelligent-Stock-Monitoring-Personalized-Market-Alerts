@@ -13,21 +13,30 @@ import { auth } from '../better-auth/auth';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { getWatchlistSymbolsByEmail } from './watchlist.actions';
+import { resilientFetchJSON, MarketDataError } from '@/lib/market/fetchWithResilience';
+import { getCached, type Freshness } from '@/lib/market/quoteCache';
 
 const FINNHUB_BASE_URL = 'https://finnhub.io/api/v1';
 const NEXT_PUBLIC_FINNHUB_API_KEY = process.env.NEXT_PUBLIC_FINNHUB_API_KEY ?? '';
 
-async function fetchJSON<T>(url: string, revalidateSeconds?: number): Promise<T> {
-    const options: RequestInit & { next?: { revalidate?: number } } = revalidateSeconds
-        ? { cache: 'force-cache', next: { revalidate: revalidateSeconds } }
-        : { cache: 'no-store' };
+// async function fetchJSON<T>(url: string, revalidateSeconds?: number): Promise<T> {
+//     const options: RequestInit & { next?: { revalidate?: number } } = revalidateSeconds
+//         ? { cache: 'force-cache', next: { revalidate: revalidateSeconds } }
+//         : { cache: 'no-store' };
 
-    const res = await fetch(url, options);
-    if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(`Fetch failed ${res.status}: ${text}`);
-    }
-    return (await res.json()) as T;
+//     const res = await fetch(url, options);
+//     if (!res.ok) {
+//         const text = await res.text().catch(() => '');
+//         throw new Error(`Fetch failed ${res.status}: ${text}`);
+//     }
+//     return (await res.json()) as T;
+// }
+
+async function fetchJSON<T>(url: string, revalidateSeconds?: number): Promise<T> {
+    return resilientFetchJSON<T>(url, {
+        revalidateSeconds,
+        label: 'finnhub'
+    });
 }
 
 export { fetchJSON };
@@ -113,25 +122,30 @@ export const getStocksDetails = cache(async (symbol: string) => {
     const cleanSymbol = symbol.trim().toUpperCase();
 
     try {
-        const [quote, profile, financials] = await Promise.all([
-            fetchJSON(
-                // Price data - no caching for accuracy
-                `${FINNHUB_BASE_URL}/quote?symbol=${cleanSymbol}&token=${NEXT_PUBLIC_FINNHUB_API_KEY}`
+        const [quoteResult, profile, financials] = await Promise.all([
+            // Quote: symbol-keyed shared cache. One upstream call serves every
+            // user watching this symbol, and a failure degrades to last-good.
+            getCached(`quote:${cleanSymbol}`, () =>
+                resilientFetchJSON(
+                    `${FINNHUB_BASE_URL}/quote?symbol=${cleanSymbol}&token=${NEXT_PUBLIC_FINNHUB_API_KEY}`,
+                    { label: `quote:${cleanSymbol}` }
+                )
             ),
+            // Profile: rarely changes, 1hr via Next's own cache.
             fetchJSON(
-                // Company info - cache 1hr (rarely changes)
                 `${FINNHUB_BASE_URL}/stock/profile2?symbol=${cleanSymbol}&token=${NEXT_PUBLIC_FINNHUB_API_KEY}`,
                 3600
             ),
+            // Metrics incl. volatility: 30min.
             fetchJSON(
-                // Financial metrics (P/E, etc.) - cache 30min
                 `${FINNHUB_BASE_URL}/stock/metric?symbol=${cleanSymbol}&metric=all&token=${NEXT_PUBLIC_FINNHUB_API_KEY}`,
                 1800
             ),
         ]);
 
-        // Type cast the responses
+        const quote = quoteResult.value;
         const quoteData = quote as QuoteData;
+        const freshness: Freshness = quoteResult.freshness;
         const profileData = profile as ProfileData;
         const financialsData = financials as FinancialsData;
 
@@ -168,6 +182,8 @@ export const getStocksDetails = cache(async (symbol: string) => {
             week52High: num(metric['52WeekHigh']),
             week52Low: num(metric['52WeekLow']),
             fetchedAt: Date.now(),
+            freshness,
+            quoteAgeMs: quoteResult.ageMs,
         };
     } catch (error) {
         console.error(`Error fetching details for ${cleanSymbol}:`, error);
