@@ -20,6 +20,7 @@ const TRADING_DAYS_PER_YEAR = 252;
 
 /** Used when Finnhub has no volatility data for a symbol. Marked low-confidence. */
 const FALLBACK_DAILY_SIGMA_PCT = 1.5;
+const formatPct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
 
 /** Guard rails: stops absurd API values producing absurd z-scores. */
 const MIN_DAILY_SIGMA_PCT = 0.3;
@@ -154,34 +155,39 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
         }
     }
 
-    // --- Signal 2: drift since the user last actually looked ------------------
+    // --- Signal 2: residual drift since the user last actually looked ----------
     let sinceLastSeenPct: number | null = null;
     if (isNum(input.lastSeenPrice) && input.lastSeenPrice > 0 && isNum(input.currentPrice)) {
         sinceLastSeenPct =
             ((input.currentPrice - input.lastSeenPrice) / input.lastSeenPrice) * 100;
 
         const sinceSigmas = Math.abs(sinceLastSeenPct) / sigma;
-        if (sinceSigmas >= ATTENTION_SIGMAS) {
-            const dir = sinceLastSeenPct >= 0 ? '+' : '';
-
+        const todayPct = isNum(input.changePercent) ? input.changePercent : 0;
+        const residualPct = sinceLastSeenPct - todayPct;
+        const residualSigmas = Math.abs(residualPct) / sigma;
+        
+        if (residualSigmas >= ATTENTION_SIGMAS) {
+            const dir = residualPct >= 0 ? '+' : '';
             signals.push({
                 code: 'SINCE_LAST_SEEN',
-                label: `${dir}${sinceLastSeenPct.toFixed(2)}% since last check`,
-                detail: `Has moved ${dir}${sinceLastSeenPct.toFixed(2)}% since you last reviewed it — roughly ${sinceSigmas.toFixed(1)}x a normal day.`,
+                label: `${dir}${residualPct.toFixed(2)}% before today`,
+                detail: `Beyond today's move, it drifted ${dir}${residualPct.toFixed(2)}% between your last review and yesterday's close — roughly ${residualSigmas.toFixed(1)}x a normal day.`,
                 weight: 35,
             });
-        } else {
+        } else if (input.lastSeenPrice) {
             nearMisses.push({
                 code: 'SINCE_LAST_SEEN',
-                label: 'Drift since last check',
-                progress: Math.min(1, sinceSigmas / ATTENTION_SIGMAS),
-                detail: `${sinceLastSeenPct >= 0 ? '+' : ''}${sinceLastSeenPct.toFixed(2)}% is ${sinceSigmas.toFixed(1)}x a normal day. Needs ${ATTENTION_SIGMAS}x to flag.`,
+                label: 'Drift before today',
+                progress: Math.min(1, residualSigmas / ATTENTION_SIGMAS),
+                detail:
+                    Math.abs(residualPct) < 0.01
+                        ? `All of the ${formatPct(sinceLastSeenPct)} since your last review happened today — already counted above.`
+                        : `${formatPct(residualPct)} moved before today's session, ${residualSigmas.toFixed(1)}x a normal day. Needs ${ATTENTION_SIGMAS}x to flag.`,
             });
-        
         }
     }
 
-    // --- Signal 3 & 4: sitting at a 52-week extreme ---------------------------
+    
     // --- Signal 3 & 4: sitting at a 52-week extreme ---------------------------
     let pctFrom52WHigh: number | null = null;
     let pctFrom52WLow: number | null = null;
@@ -208,7 +214,12 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
             nearMisses.push({
                 code: 'NEAR_52W_HIGH',
                 label: '52-week high',
-                progress: Math.max(0, 1 - pctFrom52WHigh / 20),
+                progress:
+                    pctFrom52WHigh <= WEEK52_PROXIMITY_PCT * 3
+                        ? 1 -
+                        (pctFrom52WHigh - WEEK52_PROXIMITY_PCT) /
+                        (WEEK52_PROXIMITY_PCT * 2)
+                        : 0,
                 detail: `${pctFrom52WHigh.toFixed(1)}% below the 52-week high. Flags within ${WEEK52_PROXIMITY_PCT}%.`,
             });
         }
@@ -294,11 +305,17 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
     const level: ChangeVerdict['level'] =
         score >= 50 ? 'attention' : score >= 20 ? 'notable' : 'quiet';
 
-    const headline =
-        signals.length === 0
-            ? 'Nothing unusual'
-            : [...signals].sort((a, b) => b.weight - a.weight)[0].detail;
+    // A quiet headline should still carry information. Naming the check that
+    // came closest tells the user what to watch next, and makes "quiet" read
+    // as a measurement rather than a shrug.
+    const closest = [...nearMisses].sort((a, b) => b.progress - a.progress)[0];
 
+    const headline =
+        signals.length > 0
+            ? [...signals].sort((a, b) => b.weight - a.weight)[0].detail
+            : closest && closest.progress >= 0.5
+                ? `Quiet — closest was ${closest.label.toLowerCase()} at ${Math.round(closest.progress * 100)}% of its threshold.`
+                : 'Quiet across all six checks.';
     return {
         score,
         level,
