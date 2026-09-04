@@ -9,6 +9,7 @@ import { redirect } from 'next/navigation';
 import { getStocksDetails } from '@/lib/actions/finhub.actions';
 import { WatchlistSnapshot } from '@/database/models/watchlistSnapshot.model';
 import { evaluateChange } from '@/lib/market/meaningfulChange';
+import { MarketDataError } from '@/lib/market/fetchWithResilience';
 
 // Add stock to watchlist
 export const addToWatchlist = async (symbol: string, company: string) => {
@@ -144,10 +145,18 @@ export const getWatchlistWithData = async () => {
                     sigmaDailyPct: verdict.sigmaDailyPct,
                     confidence: verdict.confidence,
                 };
-            } catch (err) {
-                console.error(`watchlist: quote failed for ${symbol}`, err);
 
-                // Fall back to the last price the user saw, clearly labelled.
+            } catch (err) {
+                // Distinguish permanent from transient. A delisted symbol will
+                // never recover and the user should remove it; a rate limit
+                // will resolve on its own. Same failure path, different advice.
+                const isGone =
+                    err instanceof MarketDataError && err.kind === 'not_found';
+
+                if (!isGone) {
+                    console.error(`watchlist: quote failed for ${symbol}`, err);
+                }
+
                 return {
                     symbol,
                     company: item.company,
@@ -160,7 +169,9 @@ export const getWatchlistWithData = async () => {
                     marketCap: '—',
                     peRatio: '—',
 
-                    dataStatus: 'unavailable' as const,
+                    dataStatus: (isGone ? 'delisted' : 'unavailable') as
+                        | 'delisted'
+                        | 'unavailable',
                     fetchedAt: null,
 
                     lastSeenAt: snap?.lastSeenAt
@@ -170,7 +181,9 @@ export const getWatchlistWithData = async () => {
 
                     score: 0,
                     level: 'quiet' as const,
-                    headline: 'Live data unavailable — showing your last seen price.',
+                    headline: isGone
+                        ? 'No longer covered by our data provider — consider removing it.'
+                        : 'Live data temporarily unavailable — showing your last seen price.',
                     signals: [],
                     sinceLastSeenPct: null,
                     moveInSigmas: null,
@@ -178,12 +191,28 @@ export const getWatchlistWithData = async () => {
                     confidence: 'low' as const,
                 };
             }
+            
         })
     );
 
     // Highest-attention first. This is the "smart" in smart watchlist: the
     // ordering itself is the recommendation.
     rows.sort((a, b) => b.score - a.score);
+
+    console.table(
+        rows.map((r) => ({
+            symbol: r.symbol,
+            price: r.currentPrice,
+            chg: r.changePercent,
+            sigma: r.sigmaDailyPct,
+            sigmas: r.moveInSigmas,
+            score: r.score,
+            level: r.level,
+            isNew: r.isNew,
+            status: r.dataStatus,
+            conf: r.confidence,
+        }))
+    );
 
     return JSON.parse(JSON.stringify(rows));
 };

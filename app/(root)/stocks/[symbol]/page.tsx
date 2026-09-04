@@ -12,6 +12,7 @@ import {
     COMPANY_FINANCIALS_WIDGET_CONFIG,
 } from '@/lib/constants';
 import { notFound } from 'next/navigation';
+import { MarketDataError } from '@/lib/market/fetchWithResilience';
 
 export default async function StockDetails({ params }: StockDetailsPageProps) {
     const { symbol } = await params;
@@ -23,9 +24,16 @@ export default async function StockDetails({ params }: StockDetailsPageProps) {
     try {
         stockData = await getStocksDetails(symbol.toUpperCase());
     } catch (err) {
-        console.error(`stock page: failed to load ${symbol}`, err);
-        notFound();
+        // A symbol we don't cover is a 404, not an incident — render not-found
+        // quietly. Anything else is a real failure and belongs in error.tsx,
+        // where the user gets a "try again" button.
+        if (err instanceof MarketDataError && err.kind === 'not_found') {
+            notFound();
+        }
+        throw err;
     }
+
+    
 
     const watchlist = await getUserWatchlist();
 

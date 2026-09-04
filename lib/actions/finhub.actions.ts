@@ -150,8 +150,12 @@ export const getStocksDetails = cache(async (symbol: string) => {
         const financialsData = financials as FinancialsData;
 
         // Check if we got valid quote and profile data
-        if (!quoteData?.c || !profileData?.name)
-            throw new Error('Invalid stock data received from API');
+        if (!quoteData?.c || !profileData?.name) {
+            throw new MarketDataError(
+                'not_found',
+                `No market data available for ${cleanSymbol}`
+            );
+        }
 
         const changePercent = quoteData.dp || 0;
         const metric = (financialsData?.metric ?? {}) as Record<string, unknown>;
@@ -186,8 +190,21 @@ export const getStocksDetails = cache(async (symbol: string) => {
             quoteAgeMs: quoteResult.ageMs,
         };
     } catch (error) {
-        console.error(`Error fetching details for ${cleanSymbol}:`, error);
-        throw new Error('Failed to fetch stock details');
+        // Preserve the typed error. Re-wrapping in a generic Error would
+        // discard `kind`/`isRetryable` and leave callers unable to tell an
+        // invalid symbol from a rate limit.
+        if (error instanceof MarketDataError) {
+            if (error.kind !== 'not_found') {
+                console.error(`Quote failed for ${cleanSymbol}:`, error.message);
+            }
+            throw error;
+        }
+
+        console.error(`Unexpected error for ${cleanSymbol}:`, error);
+        throw new MarketDataError(
+            'upstream_error',
+            `Failed to fetch details for ${cleanSymbol}`
+        );
     }
 });
 export const searchStocks = cache(

@@ -135,11 +135,13 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                         </TableRow>
 
                         {group.rows.map((item) => {
-                            const dead = item.dataStatus === 'unavailable';
+                            const dead = item.dataStatus !== 'live';
+                            const delisted = item.dataStatus === 'delisted';
 
                             return (
                                 <TableRow
                                     key={item.symbol}
+
                                     className={cn('table-row', dead && 'opacity-60')}
                                     onClick={() =>
                                         router.push(`/stocks/${encodeURIComponent(item.symbol)}`)
@@ -156,10 +158,19 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                             <span>{item.priceFormatted || '—'}</span>
                                             {dead && (
                                                 <span
-                                                    className="text-[11px] text-amber-400/80"
-                                                    title="Live quote unavailable — this is the last price you saw."
+                                                    className={cn(
+                                                        'text-[11px]',
+                                                        delisted
+                                                            ? 'text-red-400/80'
+                                                            : 'text-amber-400/80'
+                                                    )}
+                                                    title={
+                                                        delisted
+                                                            ? 'This symbol is no longer covered by our data provider.'
+                                                            : 'Live quote unavailable — this is the last price you saw.'
+                                                    }
                                                 >
-                                                    last known
+                                                    {delisted ? 'delisted' : 'last known'}
                                                 </span>
                                             )}
                                         </div>
