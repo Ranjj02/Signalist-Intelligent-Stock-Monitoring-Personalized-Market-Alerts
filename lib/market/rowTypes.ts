@@ -1,4 +1,4 @@
-import type { Signal } from './meaningfulChange';
+import type { Signal, NearMiss } from './meaningfulChange';
 
 /**
  * The shape getWatchlistWithData() returns. Shared by the server action and the
@@ -28,6 +28,15 @@ export type WatchlistRow = {
     moveInSigmas: number | null;
     sigmaDailyPct: number | null;
     confidence: 'high' | 'low';
+    sparkline: number[];
+    nearMisses: NearMiss[];
+    volumeRatio: number | null;
+    pctFrom52WHigh: number | null;
+    pctFrom52WLow: number | null;
+    openPrice: number | null;
+    previousClose: number | null;
+    week52High: number | null;
+    week52Low: number | null;
 };
 
 export type AttentionLevel = 'quiet' | 'notable' | 'attention';

@@ -116,6 +116,8 @@ export const getWatchlistWithData = async () => {
                     week52Low: s.week52Low ?? null,
                     lastSeenPrice: snap?.lastSeenPrice ?? null,
                     lastSeenAt: snap?.lastSeenAt ? new Date(snap.lastSeenAt) : null,
+                    avgVolume10Day: s.avgVolume10Day ?? null,
+                    avgVolume3Month: s.avgVolume3Month ?? null,
                 });
 
                 return {
@@ -144,6 +146,15 @@ export const getWatchlistWithData = async () => {
                     moveInSigmas: verdict.moveInSigmas,
                     sigmaDailyPct: verdict.sigmaDailyPct,
                     confidence: verdict.confidence,
+                    sparkline: s.sparkline ?? [],
+                    nearMisses: verdict.nearMisses,
+                    volumeRatio: verdict.volumeRatio,
+                    pctFrom52WHigh: verdict.pctFrom52WHigh,
+                    pctFrom52WLow: verdict.pctFrom52WLow,
+                    openPrice: s.openPrice ?? null,
+                    previousClose: s.previousClose ?? null,
+                    week52High: s.week52High ?? null,
+                    week52Low: s.week52Low ?? null,
                 };
 
             } catch (err) {

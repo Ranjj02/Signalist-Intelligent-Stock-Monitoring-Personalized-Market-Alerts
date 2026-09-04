@@ -176,6 +176,24 @@ export const getStocksDetails = cache(async (symbol: string) => {
                 profileData?.marketCapitalization || 0
             ),
 
+            avgVolume10Day: num(metric['10DayAverageTradingVolume']),
+            avgVolume3Month: num(metric['3MonthAverageTradingVolume']),
+
+            /**
+             * Approximate intraday path from the five points the quote gives us.
+             * NOT a true tick series — labelled as such in the UI. Finnhub's
+             * candle endpoint is paid, and this costs zero extra calls.
+             */
+            sparkline: [
+                num((quote as Record<string, unknown>).pc),
+                num((quote as Record<string, unknown>).o),
+                ...(((quote as Record<string, unknown>).c as number) >=
+                    ((quote as Record<string, unknown>).o as number)
+                    ? [num((quote as Record<string, unknown>).l), num((quote as Record<string, unknown>).h)]
+                    : [num((quote as Record<string, unknown>).h), num((quote as Record<string, unknown>).l)]),
+                num((quote as Record<string, unknown>).c),
+            ].filter((n): n is number => n !== null),
+
             // --- Raw inputs for the meaningful-change engine ------------------
             // These come from calls we ALREADY make and cache, so surfacing them
             // costs no extra Finnhub requests.

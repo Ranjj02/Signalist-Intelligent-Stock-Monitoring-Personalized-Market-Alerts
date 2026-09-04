@@ -32,12 +32,16 @@ const ATTENTION_SIGMAS = 2.5;
 /** How close to a 52-week extreme counts as "at" it. */
 const WEEK52_PROXIMITY_PCT = 2;
 
+/** Recent volume vs 3-month norm before we call it a regime shift. */
+const VOLUME_REGIME_RATIO = 1.4;
+
 export type SignalCode =
     | 'VOL_RELATIVE_MOVE'
     | 'SINCE_LAST_SEEN'
     | 'NEAR_52W_HIGH'
     | 'NEAR_52W_LOW'
-    | 'GAP_OPEN';
+    | 'GAP_OPEN'
+    | 'VOLUME_REGIME';
 
 export interface Signal {
     code: SignalCode;
@@ -59,17 +63,39 @@ export interface ChangeInputs {
     /** From the user's last-seen snapshot. null on a first-ever view. */
     lastSeenPrice: number | null;
     lastSeenAt: Date | null;
+    /** Finnhub "10DayAverageTradingVolume" (millions of shares). */
+    avgVolume10Day: number | null;
+    /** Finnhub "3MonthAverageTradingVolume" (millions of shares). */
+    avgVolume3Month: number | null;
+}
+
+/**
+ * A check that ran and did NOT fire.
+ *
+ * Most watchlists can only explain alerts. Being able to explain SILENCE —
+ * "we checked this, here's how close it came" — is what makes "nothing
+ * unusual" a trustworthy statement rather than an absence of information.
+ */
+export interface NearMiss {
+    code: SignalCode;
+    label: string;
+    /** 0-1: how far toward the threshold this got. */
+    progress: number;
+    detail: string;
 }
 
 export interface ChangeVerdict {
     score: number;
     level: 'quiet' | 'notable' | 'attention';
     signals: Signal[];
+    nearMisses: NearMiss[];
+    volumeRatio: number | null;
+    pctFrom52WHigh: number | null;
+    pctFrom52WLow: number | null;
     sigmaDailyPct: number | null;
     moveInSigmas: number | null;
     sinceLastSeenPct: number | null;
     headline: string;
-    /** 'low' when we fell back to a generic volatility assumption. */
     confidence: 'high' | 'low';
 }
 
@@ -91,6 +117,7 @@ export function dailySigmaPct(annualizedVolatilityPct: number | null): number | 
 
 export function evaluateChange(input: ChangeInputs): ChangeVerdict {
     const signals: Signal[] = [];
+    const nearMisses: NearMiss[] = [];
 
     const resolvedSigma = dailySigmaPct(input.annualizedVolatilityPct);
     const sigma = resolvedSigma ?? FALLBACK_DAILY_SIGMA_PCT;
@@ -117,6 +144,13 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
                 detail: `Moved ${dir} ${Math.abs(input.changePercent).toFixed(2)}%, above its usual ${sigma.toFixed(2)}% daily range.`,
                 weight: 25,
             });
+        } else {
+            nearMisses.push({
+                code: 'VOL_RELATIVE_MOVE',
+                label: "Today's move",
+                progress: Math.min(1, moveInSigmas / NOTABLE_SIGMAS),
+                detail: `${Math.abs(input.changePercent).toFixed(2)}% is ${mult}x this symbol's typical ${sigma.toFixed(2)}% day. Needs ${NOTABLE_SIGMAS}x to flag.`,
+            });
         }
     }
 
@@ -129,37 +163,73 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
         const sinceSigmas = Math.abs(sinceLastSeenPct) / sigma;
         if (sinceSigmas >= ATTENTION_SIGMAS) {
             const dir = sinceLastSeenPct >= 0 ? '+' : '';
+
             signals.push({
                 code: 'SINCE_LAST_SEEN',
                 label: `${dir}${sinceLastSeenPct.toFixed(2)}% since last check`,
                 detail: `Has moved ${dir}${sinceLastSeenPct.toFixed(2)}% since you last reviewed it — roughly ${sinceSigmas.toFixed(1)}x a normal day.`,
                 weight: 35,
             });
+        } else {
+            nearMisses.push({
+                code: 'SINCE_LAST_SEEN',
+                label: 'Drift since last check',
+                progress: Math.min(1, sinceSigmas / ATTENTION_SIGMAS),
+                detail: `${sinceLastSeenPct >= 0 ? '+' : ''}${sinceLastSeenPct.toFixed(2)}% is ${sinceSigmas.toFixed(1)}x a normal day. Needs ${ATTENTION_SIGMAS}x to flag.`,
+            });
+        
         }
     }
 
     // --- Signal 3 & 4: sitting at a 52-week extreme ---------------------------
-    if (isNum(input.currentPrice) && isNum(input.week52High) && input.week52High > 0) {
-        const pctBelowHigh =
+    // --- Signal 3 & 4: sitting at a 52-week extreme ---------------------------
+    let pctFrom52WHigh: number | null = null;
+    let pctFrom52WLow: number | null = null;
+
+    if (
+        isNum(input.currentPrice) &&
+        isNum(input.week52High) &&
+        input.week52High > 0
+    ) {
+        pctFrom52WHigh =
             ((input.week52High - input.currentPrice) / input.week52High) * 100;
-        if (pctBelowHigh >= 0 && pctBelowHigh <= WEEK52_PROXIMITY_PCT) {
+
+        if (
+            pctFrom52WHigh >= 0 &&
+            pctFrom52WHigh <= WEEK52_PROXIMITY_PCT
+        ) {
             signals.push({
                 code: 'NEAR_52W_HIGH',
                 label: '52-week high',
-                detail: `Trading within ${pctBelowHigh.toFixed(1)}% of its 52-week high.`,
+                detail: `Trading within ${pctFrom52WHigh.toFixed(1)}% of its 52-week high.`,
                 weight: 20,
+            });
+        } else if (pctFrom52WHigh > 0) {
+            nearMisses.push({
+                code: 'NEAR_52W_HIGH',
+                label: '52-week high',
+                progress: Math.max(0, 1 - pctFrom52WHigh / 20),
+                detail: `${pctFrom52WHigh.toFixed(1)}% below the 52-week high. Flags within ${WEEK52_PROXIMITY_PCT}%.`,
             });
         }
     }
 
-    if (isNum(input.currentPrice) && isNum(input.week52Low) && input.week52Low > 0) {
-        const pctAboveLow =
+    if (
+        isNum(input.currentPrice) &&
+        isNum(input.week52Low) &&
+        input.week52Low > 0
+    ) {
+        pctFrom52WLow =
             ((input.currentPrice - input.week52Low) / input.week52Low) * 100;
-        if (pctAboveLow >= 0 && pctAboveLow <= WEEK52_PROXIMITY_PCT) {
+
+        if (
+            pctFrom52WLow >= 0 &&
+            pctFrom52WLow <= WEEK52_PROXIMITY_PCT
+        ) {
             signals.push({
                 code: 'NEAR_52W_LOW',
                 label: '52-week low',
-                detail: `Trading within ${pctAboveLow.toFixed(1)}% of its 52-week low.`,
+                detail: `Trading within ${pctFrom52WLow.toFixed(1)}% of its 52-week low.`,
                 weight: 20,
             });
         }
@@ -176,6 +246,40 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
                 label: `Gapped ${dir}`,
                 detail: `Opened ${Math.abs(gapPct).toFixed(2)}% ${dir} from the previous close — usually means overnight news.`,
                 weight: 15,
+            });
+        }
+    }
+
+    // --- Signal 6: volume regime shift ---------------------------------------
+    // Finnhub's free tier doesn't expose intraday volume, but it DOES give
+    // 10-day and 3-month averages in the metric call we already make. The ratio
+    // between them detects sustained unusual interest, which is arguably a
+    // better signal than a single day's spike anyway.
+    let volumeRatio: number | null = null;
+
+    if (
+        isNum(input.avgVolume10Day) &&
+        isNum(input.avgVolume3Month) &&
+        input.avgVolume3Month > 0
+    ) {
+        volumeRatio = input.avgVolume10Day / input.avgVolume3Month;
+
+        if (volumeRatio >= VOLUME_REGIME_RATIO) {
+            signals.push({
+                code: 'VOLUME_REGIME',
+                label: `${volumeRatio.toFixed(1)}x volume`,
+                detail: `Recent 10-day volume is running ${volumeRatio.toFixed(1)}x its 3-month average — sustained unusual interest.`,
+                weight: 20,
+            });
+        } else {
+            nearMisses.push({
+                code: 'VOLUME_REGIME',
+                label: 'Trading volume',
+                progress: Math.min(
+                    1,
+                    volumeRatio / VOLUME_REGIME_RATIO
+                ),
+                detail: `10-day volume is ${volumeRatio.toFixed(2)}x the 3-month average. Flags at ${VOLUME_REGIME_RATIO}x.`,
             });
         }
     }
@@ -199,6 +303,10 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
         score,
         level,
         signals,
+        nearMisses,
+        volumeRatio,
+        pctFrom52WHigh,
+        pctFrom52WLow,
         sigmaDailyPct: sigma,
         moveInSigmas,
         sinceLastSeenPct,
