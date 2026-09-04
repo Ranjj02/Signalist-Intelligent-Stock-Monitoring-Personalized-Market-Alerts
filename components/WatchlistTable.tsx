@@ -1,0 +1,265 @@
+// 'use client';
+
+// import {
+//     Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+// } from '@/components/ui/table';
+// import { WATCHLIST_TABLE_HEADER } from '@/lib/constants';
+// import { Button } from '@/components/ui/button';
+// import WatchlistButton from '@/components/WatchlistButton';
+// import { useRouter } from 'next/navigation';
+// import { cn, getChangeColorClass } from '@/lib/utils';
+
+// type WatchlistRow = {
+//     company: string;
+//     symbol: string;
+//     priceFormatted?: string;
+//     changeFormatted?: string;
+//     changePercent?: number;
+//     marketCap?: string;
+//     peRatio?: string;
+// };
+
+// export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
+//     const router = useRouter();
+
+//     return (
+//         <Table className='scrollbar-hide-default watchlist-table'>
+//             <TableHeader>
+//                 <TableRow className='table-header-row'>
+//                     {WATCHLIST_TABLE_HEADER.map((label) => (
+//                         <TableHead className='table-header' key={label}>
+//                             {label}
+//                         </TableHead>
+//                     ))}
+//                 </TableRow>
+//             </TableHeader>
+
+//             <TableBody>
+//                 {watchlist.map((item, index) => (
+//                     <TableRow
+//                         key={item.symbol + index}
+//                         className='table-row'
+//                         onClick={() => router.push(`/stocks/${encodeURIComponent(item.symbol)}`)}
+//                     >
+//                         <TableCell className='pl-4 table-cell'>{item.company}</TableCell>
+//                         <TableCell className='table-cell'>{item.symbol}</TableCell>
+//                         <TableCell className='table-cell'>{item.priceFormatted || '—'}</TableCell>
+//                         <TableCell className={cn('table-cell', getChangeColorClass(item.changePercent || 0))}>
+//                             {item.changeFormatted || '—'}
+//                         </TableCell>
+//                         <TableCell className='table-cell'>{item.marketCap || '—'}</TableCell>
+//                         <TableCell className='table-cell'>{item.peRatio || '—'}</TableCell>
+//                         <TableCell>
+//                             <Button className='add-alert'>Add Alert</Button>
+//                         </TableCell>
+//                         <TableCell>
+//                             <WatchlistButton
+//                                 symbol={item.symbol}
+//                                 company={item.company}
+//                                 isInWatchlist={true}
+//                                 showTrashIcon={true}
+//                                 type='icon'
+//                             />
+//                         </TableCell>
+//                     </TableRow>
+//                 ))}
+//             </TableBody>
+//         </Table>
+//     );
+// }
+
+'use client';
+
+import { useMemo } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+    Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from '@/components/ui/table';
+import WatchlistButton from '@/components/WatchlistButton';
+import MarkSeenButton from '@/components/watchlist/MarkSeenButton';
+import { cn, getChangeColorClass } from '@/lib/utils';
+import {
+    LEVEL_META,
+    LEVEL_ORDER,
+    formatSeenAt,
+    formatSignedPct,
+    type WatchlistRow,
+} from '@/lib/market/rowTypes';
+
+const HEADERS = [
+    'Company', 'Symbol', 'Price', 'Today',
+    'Since last check', 'Why it matters', 'Seen', '',
+];
+
+export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
+    const router = useRouter();
+
+    // Group by attention level, preserving the score sort applied server-side.
+    const groups = useMemo(
+        () =>
+            LEVEL_ORDER.map((level) => ({
+                level,
+                meta: LEVEL_META[level],
+                rows: watchlist.filter((r) => r.level === level),
+            })).filter((g) => g.rows.length > 0),
+        [watchlist]
+    );
+
+    return (
+        <Table className="scrollbar-hide-default watchlist-table">
+            <TableHeader>
+                <TableRow className="table-header-row">
+                    {HEADERS.map((label, i) => (
+                        <TableHead className="table-header" key={`${label}-${i}`}>
+                            {label}
+                        </TableHead>
+                    ))}
+                </TableRow>
+            </TableHeader>
+
+            <TableBody>
+                {groups.map((group) => (
+                    <>
+                        {/* Section divider */}
+                        <TableRow
+                            key={`hdr-${group.level}`}
+                            className={cn('border-t', group.meta.border)}
+                        >
+                            <TableCell colSpan={HEADERS.length} className="py-3">
+                                <div className="flex items-center gap-2">
+                                    <span className={cn('h-2 w-2 rounded-full', group.meta.dot)} />
+                                    <span className={cn('text-sm font-semibold', group.meta.text)}>
+                                        {group.meta.title}
+                                    </span>
+                                    <span className="text-xs text-gray-500">
+                                        {group.rows.length} · {group.meta.blurb}
+                                    </span>
+                                </div>
+                            </TableCell>
+                        </TableRow>
+
+                        {group.rows.map((item) => {
+                            const dead = item.dataStatus === 'unavailable';
+
+                            return (
+                                <TableRow
+                                    key={item.symbol}
+                                    className={cn('table-row', dead && 'opacity-60')}
+                                    onClick={() =>
+                                        router.push(`/stocks/${encodeURIComponent(item.symbol)}`)
+                                    }
+                                >
+                                    <TableCell className="pl-4 table-cell">
+                                        {item.company}
+                                    </TableCell>
+
+                                    <TableCell className="table-cell">{item.symbol}</TableCell>
+
+                                    <TableCell className="table-cell">
+                                        <div className="flex flex-col">
+                                            <span>{item.priceFormatted || '—'}</span>
+                                            {dead && (
+                                                <span
+                                                    className="text-[11px] text-amber-400/80"
+                                                    title="Live quote unavailable — this is the last price you saw."
+                                                >
+                                                    last known
+                                                </span>
+                                            )}
+                                        </div>
+                                    </TableCell>
+
+                                    <TableCell
+                                        className={cn(
+                                            'table-cell',
+                                            !dead && getChangeColorClass(item.changePercent ?? 0)
+                                        )}
+                                    >
+                                        {dead ? '—' : item.changeFormatted || '—'}
+                                    </TableCell>
+
+                                    {/* Since last check */}
+                                    <TableCell className="table-cell">
+                                        {item.isNew ? (
+                                            <span
+                                                className="text-xs text-gray-500"
+                                                title="No baseline yet. Mark it as reviewed to start tracking."
+                                            >
+                                                first view
+                                            </span>
+                                        ) : (
+                                            <div className="flex flex-col">
+                                                <span
+                                                    className={cn(
+                                                        getChangeColorClass(item.sinceLastSeenPct ?? 0)
+                                                    )}
+                                                >
+                                                    {formatSignedPct(item.sinceLastSeenPct)}
+                                                </span>
+                                                <span className="text-[11px] text-gray-500">
+                                                    since {formatSeenAt(item.lastSeenAt)} UTC
+                                                </span>
+                                            </div>
+                                        )}
+                                    </TableCell>
+
+                                    {/* Why it matters — the engine's reasoning, shown not hidden */}
+                                    <TableCell className="table-cell max-w-[320px]">
+                                        <div className="flex flex-col gap-1">
+                                            <span
+                                                className="truncate text-xs text-gray-300"
+                                                title={item.headline}
+                                            >
+                                                {item.headline}
+                                            </span>
+                                            {item.signals.length > 0 && (
+                                                <div className="flex flex-wrap gap-1">
+                                                    {item.signals.slice(0, 2).map((s) => (
+                                                        <span
+                                                            key={s.code}
+                                                            title={s.detail}
+                                                            className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] text-gray-400"
+                                                        >
+                                                            {s.label}
+                                                        </span>
+                                                    ))}
+                                                    {item.confidence === 'low' && (
+                                                        <span
+                                                            title="No volatility history for this symbol — using a generic baseline, so treat this score as approximate."
+                                                            className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] text-gray-500"
+                                                        >
+                                                            est. baseline
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </TableCell>
+
+                                    <TableCell>
+                                        <MarkSeenButton
+                                            symbol={item.symbol}
+                                            price={item.currentPrice}
+                                            changePercent={item.changePercent}
+                                            disabled={dead}
+                                        />
+                                    </TableCell>
+
+                                    <TableCell>
+                                        <WatchlistButton
+                                            symbol={item.symbol}
+                                            company={item.company}
+                                            isInWatchlist={true}
+                                            showTrashIcon={true}
+                                            type="icon"
+                                        />
+                                    </TableCell>
+                                </TableRow>
+                            );
+                        })}
+                    </>
+                ))}
+            </TableBody>
+        </Table>
+    );
+}
