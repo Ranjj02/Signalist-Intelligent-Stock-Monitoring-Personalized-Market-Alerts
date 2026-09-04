@@ -155,6 +155,7 @@ export const getWatchlistWithData = async () => {
                     previousClose: s.previousClose ?? null,
                     week52High: s.week52High ?? null,
                     week52Low: s.week52Low ?? null,
+                    freshnessLabel: s.freshness ?? null,
                 };
 
             } catch (err) {

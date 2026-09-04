@@ -85,6 +85,8 @@ import {
     type WatchlistRow,
 } from '@/lib/market/rowTypes';
 
+import WhyItMattersDialog from '@/components/watchlist/WhyItMattersDialog';
+
 const HEADERS = [
     'Company', 'Symbol', 'Price', 'Today',
     'Since last check', 'Why it matters', 'Seen', '',
@@ -211,12 +213,7 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
 
                                     <TableCell className="table-cell max-w-[320px]">
                                         <div className="flex flex-col gap-1">
-                                            <span
-                                                className="truncate text-xs text-gray-300"
-                                                title={item.headline}
-                                            >
-                                                {item.headline}
-                                            </span>
+                                            <WhyItMattersDialog item={item} />
                                             {item.signals.length > 0 && (
                                                 <div className="flex flex-wrap gap-1">
                                                     {item.signals.slice(0, 2).map((s) => (

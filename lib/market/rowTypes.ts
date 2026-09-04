@@ -16,6 +16,7 @@ export type WatchlistRow = {
 
     dataStatus: 'live' | 'unavailable' | 'delisted';
     fetchedAt: number | null;
+    freshnessLabel: string | null;
 
     lastSeenAt: string | null;
     isNew: boolean;
