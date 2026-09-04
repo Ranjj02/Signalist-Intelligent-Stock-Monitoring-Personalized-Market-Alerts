@@ -69,8 +69,7 @@
 // }
 
 'use client';
-
-import { useMemo } from 'react';
+import { Fragment, useMemo, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import {
     Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -119,12 +118,9 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
 
             <TableBody>
                 {groups.map((group) => (
-                    <>
+                    <Fragment key={group.level}>
                         {/* Section divider */}
-                        <TableRow
-                            key={`hdr-${group.level}`}
-                            className={cn('border-t', group.meta.border)}
-                        >
+                        <TableRow className={cn('border-t', group.meta.border)}>
                             <TableCell colSpan={HEADERS.length} className="py-3">
                                 <div className="flex items-center gap-2">
                                     <span className={cn('h-2 w-2 rounded-full', group.meta.dot)} />
@@ -178,7 +174,6 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                         {dead ? '—' : item.changeFormatted || '—'}
                                     </TableCell>
 
-                                    {/* Since last check */}
                                     <TableCell className="table-cell">
                                         {item.isNew ? (
                                             <span
@@ -203,7 +198,6 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                         )}
                                     </TableCell>
 
-                                    {/* Why it matters — the engine's reasoning, shown not hidden */}
                                     <TableCell className="table-cell max-w-[320px]">
                                         <div className="flex flex-col gap-1">
                                             <span
@@ -216,7 +210,7 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                                 <div className="flex flex-wrap gap-1">
                                                     {item.signals.slice(0, 2).map((s) => (
                                                         <span
-                                                            key={s.code}
+                                                            key={`${item.symbol}-${s.code}`}
                                                             title={s.detail}
                                                             className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] text-gray-400"
                                                         >
@@ -257,7 +251,7 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                 </TableRow>
                             );
                         })}
-                    </>
+                    </Fragment>
                 ))}
             </TableBody>
         </Table>
