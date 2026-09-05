@@ -10,7 +10,7 @@ import { getStocksDetails } from '@/lib/actions/finhub.actions';
 import { WatchlistSnapshot } from '@/database/models/watchlistSnapshot.model';
 import { evaluateChange } from '@/lib/market/meaningfulChange';
 import { MarketDataError } from '@/lib/market/fetchWithResilience';
-
+import { getSensitivity } from '@/lib/actions/preferences.actions';
 // Add stock to watchlist
 export const addToWatchlist = async (symbol: string, company: string) => {
     try {
@@ -83,9 +83,10 @@ export const getWatchlistWithData = async () => {
     await connectToDatabase();
     const userId = session.user.id;
 
-    const [watchlist, snapshots] = await Promise.all([
+    const [watchlist, snapshots, sensitivity] = await Promise.all([
         Watchlist.find({ userId }).sort({ addedAt: -1 }).lean(),
         WatchlistSnapshot.find({ userId }).lean(),
+        getSensitivity(),
     ]);
 
     if (watchlist.length === 0) return [];
@@ -99,6 +100,8 @@ export const getWatchlistWithData = async () => {
         watchlist.map(async (item) => {
             const symbol = String(item.symbol).toUpperCase();
             const snap = snapshotBySymbol.get(symbol);
+            const lastSeen52WHigh = snap?.lastSeen52WHigh ?? null;
+            const lastSeen52WLow = snap?.lastSeen52WLow ?? null;
 
             // Per-symbol isolation: one dead symbol must never take down the
             // whole page. Degrade to the stored record instead.
@@ -118,6 +121,10 @@ export const getWatchlistWithData = async () => {
                     lastSeenAt: snap?.lastSeenAt ? new Date(snap.lastSeenAt) : null,
                     avgVolume10Day: s.avgVolume10Day ?? null,
                     avgVolume3Month: s.avgVolume3Month ?? null,
+                    sensitivity,
+                    lastSeen52WHigh,
+                    lastSeen52WLow,
+                    lastSeenSigmaPct: snap?.lastSeenSigmaPct ?? null,
                 });
 
                 return {
@@ -240,7 +247,13 @@ export const getWatchlistWithData = async () => {
  * clicks and two devices racing are both harmless.
  */
 export const markWatchlistAsSeen = async (
-    entries: { symbol: string; price: number; changePercent?: number }[]
+    entries: {
+        symbol: string;
+        price: number | null;
+        week52High: number | null;
+        week52Low: number | null;
+        sigmaPct: number | null;
+    }[]
 ) => {
     try {
         const session = await auth.api.getSession({ headers: await headers() });
@@ -269,8 +282,10 @@ export const markWatchlistAsSeen = async (
                     filter: { userId, symbol: e.symbol.trim().toUpperCase() },
                     update: {
                         $set: {
-                            lastSeenPrice: e.price,
-                            lastSeenChangePercent: e.changePercent ?? 0,
+                            lastSeenPrice: e.price as number,
+                            lastSeen52WHigh: e.week52High,
+                            lastSeen52WLow: e.week52Low,
+                            lastSeenSigmaPct: e.sigmaPct,
                             lastSeenAt: new Date(),
                         },
                     },

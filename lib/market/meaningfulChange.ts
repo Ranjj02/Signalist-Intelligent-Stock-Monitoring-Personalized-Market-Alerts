@@ -35,6 +35,21 @@ const WEEK52_PROXIMITY_PCT = 2;
 
 /** Recent volume vs 3-month norm before we call it a regime shift. */
 const VOLUME_REGIME_RATIO = 1.4;
+/** How much sigma must shift before the symbol's character has meaningfully changed. */
+const VOLATILITY_REGIME_RATIO = 1.4;
+
+export type Sensitivity = 'conservative' | 'normal' | 'aggressive';
+
+/**
+ * Multiplies the sigma thresholds. Conservative raises the bar (fewer, stronger
+ * flags); aggressive lowers it. The volatility-relative logic is unchanged —
+ * only the cutoff moves, so the reasoning stays identical and explainable.
+ */
+const SENSITIVITY_MULTIPLIER: Record<Sensitivity, number> = {
+    conservative: 1.4,
+    normal: 1.0,
+    aggressive: 0.7,
+};
 
 export type SignalCode =
     | 'VOL_RELATIVE_MOVE'
@@ -42,7 +57,10 @@ export type SignalCode =
     | 'NEAR_52W_HIGH'
     | 'NEAR_52W_LOW'
     | 'GAP_OPEN'
-    | 'VOLUME_REGIME';
+    | 'VOLUME_REGIME'
+    | 'VOLATILITY_REGIME'
+    | 'NEW_52W_HIGH_SINCE_SEEN'
+    | 'NEW_52W_LOW_SINCE_SEEN';
 
 export interface Signal {
     code: SignalCode;
@@ -68,6 +86,11 @@ export interface ChangeInputs {
     avgVolume10Day: number | null;
     /** Finnhub "3MonthAverageTradingVolume" (millions of shares). */
     avgVolume3Month: number | null;
+    sensitivity?: Sensitivity;
+    lastSeen52WHigh: number | null;
+    lastSeen52WLow: number | null;
+    /** Daily sigma at the user's last review. Enables regime-change detection. */
+    lastSeenSigmaPct: number | null;
 }
 
 /**
@@ -98,6 +121,7 @@ export interface ChangeVerdict {
     sinceLastSeenPct: number | null;
     headline: string;
     confidence: 'high' | 'low';
+    sensitivity: Sensitivity;
 }
 
 const isNum = (v: unknown): v is number =>
@@ -119,6 +143,10 @@ export function dailySigmaPct(annualizedVolatilityPct: number | null): number | 
 export function evaluateChange(input: ChangeInputs): ChangeVerdict {
     const signals: Signal[] = [];
     const nearMisses: NearMiss[] = [];
+
+    const mult = SENSITIVITY_MULTIPLIER[input.sensitivity ?? 'normal'];
+    const notableAt = NOTABLE_SIGMAS * mult;
+    const attentionAt = ATTENTION_SIGMAS * mult;
 
     const resolvedSigma = dailySigmaPct(input.annualizedVolatilityPct);
     const sigma = resolvedSigma ?? FALLBACK_DAILY_SIGMA_PCT;
@@ -295,6 +323,73 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
         }
     }
 
+    // --- Signal 7: a NEW extreme was set while the user was away -------------
+    // Being near a 52-week high is a state. Setting a new one since your last
+    // review is an EVENT — strictly more informative, and free to detect
+    // because we already store the levels you last saw.
+    if (isNum(input.lastSeen52WHigh) && isNum(input.week52High)) {
+        const lift =
+            ((input.week52High - input.lastSeen52WHigh) /
+                input.lastSeen52WHigh) *
+            100;
+
+        if (lift > 0.1) {
+            signals.push({
+                code: 'NEW_52W_HIGH_SINCE_SEEN',
+                label: 'New 52w high',
+                detail: `Set a new 52-week high since your last review — the ceiling rose ${lift.toFixed(1)}%.`,
+                weight: 30,
+            });
+        }
+    }
+
+    if (isNum(input.lastSeen52WLow) && isNum(input.week52Low)) {
+        const drop =
+            ((input.lastSeen52WLow - input.week52Low) /
+                input.lastSeen52WLow) *
+            100;
+
+        if (drop > 0.1) {
+            signals.push({
+                code: 'NEW_52W_LOW_SINCE_SEEN',
+                label: 'New 52w low',
+                detail: `Set a new 52-week low since your last review — the floor fell ${drop.toFixed(1)}%.`,
+                weight: 30,
+            });
+        }
+    }
+
+    // --- Signal 8: the symbol's character changed ----------------------------
+    // Every other signal measures price. This measures VOLATILITY ITSELF.
+    // A stock that used to move 1.2%/day and now moves 2.4% has become a
+    // different risk, even on a flat day. Free: we stored the old sigma.
+    if (isNum(input.lastSeenSigmaPct) && input.lastSeenSigmaPct > 0) {
+        const ratio = sigma / input.lastSeenSigmaPct;
+
+        if (ratio >= VOLATILITY_REGIME_RATIO) {
+            signals.push({
+                code: 'VOLATILITY_REGIME',
+                label: 'More volatile',
+                detail: `Typical daily swing widened from ${input.lastSeenSigmaPct.toFixed(2)}% to ${sigma.toFixed(2)}% since your last review — the same position now carries more risk.`,
+                weight: 20,
+            });
+        } else if (ratio <= 1 / VOLATILITY_REGIME_RATIO) {
+            signals.push({
+                code: 'VOLATILITY_REGIME',
+                label: 'Calmer',
+                detail: `Typical daily swing narrowed from ${input.lastSeenSigmaPct.toFixed(2)}% to ${sigma.toFixed(2)}% since your last review — it has settled down.`,
+                weight: 10,
+            });
+        } else {
+            nearMisses.push({
+                code: 'VOLATILITY_REGIME',
+                label: 'Volatility regime',
+                progress: Math.min(1, Math.abs(ratio - 1) / (VOLATILITY_REGIME_RATIO - 1)),
+                detail: `Typical daily swing is ${ratio.toFixed(2)}x what it was at your last review. Flags at ${VOLATILITY_REGIME_RATIO}x either way.`,
+            });
+        }
+    }
+
     // --- Score & level --------------------------------------------------------
     const score = clamp(
         signals.reduce((sum, s) => sum + s.weight, 0),
@@ -329,5 +424,6 @@ export function evaluateChange(input: ChangeInputs): ChangeVerdict {
         sinceLastSeenPct,
         headline,
         confidence,
+        sensitivity: input.sensitivity ?? 'normal',
     };
 }

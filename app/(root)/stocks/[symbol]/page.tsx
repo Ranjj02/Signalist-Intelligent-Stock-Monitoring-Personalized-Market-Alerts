@@ -3,6 +3,7 @@ import WatchlistButton from '@/components/WatchlistButton';
 import { WatchlistItem } from '@/database/models/watchlist.model';
 import { getStocksDetails } from '@/lib/actions/finhub.actions';
 import { getUserWatchlist } from '@/lib/actions/watchlist.actions';
+import { MarketDataError } from '@/lib/market/fetchWithResilience';
 import {
     SYMBOL_INFO_WIDGET_CONFIG,
     CANDLE_CHART_WIDGET_CONFIG,
@@ -12,7 +13,6 @@ import {
     COMPANY_FINANCIALS_WIDGET_CONFIG,
 } from '@/lib/constants';
 import { notFound } from 'next/navigation';
-import { MarketDataError } from '@/lib/market/fetchWithResilience';
 
 export default async function StockDetails({ params }: StockDetailsPageProps) {
     const { symbol } = await params;
@@ -24,24 +24,17 @@ export default async function StockDetails({ params }: StockDetailsPageProps) {
     try {
         stockData = await getStocksDetails(symbol.toUpperCase());
     } catch (err) {
-        // A symbol we don't cover is a 404, not an incident — render not-found
-        // quietly. Anything else is a real failure and belongs in error.tsx,
-        // where the user gets a "try again" button.
         if (err instanceof MarketDataError && err.kind === 'not_found') {
             notFound();
         }
         throw err;
     }
 
-    
-
     const watchlist = await getUserWatchlist();
 
     const isInWatchlist = watchlist.some(
         (item: WatchlistItem) => item.symbol === symbol.toUpperCase()
     );
-
-    if (!stockData) notFound();
 
     return (
         <div className='flex min-h-screen p-4 md:p-6 lg:p-8'>

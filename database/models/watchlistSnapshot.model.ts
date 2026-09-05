@@ -14,6 +14,9 @@ export interface WatchlistSnapshotDoc extends Document {
     lastSeenPrice: number;
     lastSeenChangePercent: number;
     lastSeenAt: Date;
+    lastSeen52WHigh: number | null;
+    lastSeen52WLow: number | null;
+    lastSeenSigmaPct: number | null;
 }
 
 const WatchlistSnapshotSchema = new Schema<WatchlistSnapshotDoc>(
@@ -23,6 +26,9 @@ const WatchlistSnapshotSchema = new Schema<WatchlistSnapshotDoc>(
         lastSeenPrice: { type: Number, required: true },
         lastSeenChangePercent: { type: Number, default: 0 },
         lastSeenAt: { type: Date, default: Date.now },
+        lastSeen52WHigh: { type: Number, default: null },
+        lastSeen52WLow: { type: Number, default: null },
+        lastSeenSigmaPct: { type: Number, default: null },
     },
     { timestamps: false }
 );

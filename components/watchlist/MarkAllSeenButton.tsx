@@ -30,7 +30,15 @@ export default function MarkAllSeenButton({ rows }: { rows: WatchlistRow[] }) {
     const handleClick = () => {
         if (payload.length === 0 || pending) return;
         startTransition(async () => {
-            const res = await markWatchlistAsSeen(payload);
+            const res = await markWatchlistAsSeen(
+                rows.map((r) => ({
+                    symbol: r.symbol,
+                    price: r.currentPrice,
+                    week52High: r.week52High,
+                    week52Low: r.week52Low,
+                    sigmaPct: r.sigmaDailyPct,
+                }))
+            );
             if (res?.success) toast.success(`Marked ${payload.length} as reviewed`);
             else toast.error(res?.error ?? 'Could not mark as reviewed');
         });

@@ -46,10 +46,19 @@ import { getWatchlistWithData } from '@/lib/actions/watchlist.actions';
 import { WatchlistTable } from '@/components/WatchlistTable';
 import MarkAllSeenButton from '@/components/watchlist/MarkAllSeenButton';
 import type { WatchlistRow } from '@/lib/market/rowTypes';
-
+import SensitivityToggle from '@/components/watchlist/SensitivityToggle';
+import MarketStatusBadge from '@/components/watchlist/MarketStatusBadge';
+import { getSensitivity } from '@/lib/actions/preferences.actions';
+import EditableListName from '@/components/watchlist/EditableListName';
+import { getListName } from '@/lib/actions/preferences.actions';
 const Watchlist = async () => {
-    const watchlist = await getWatchlistWithData();
-    const initialStocks = await searchStocks();
+    // These don't depend on each other — don't await them in sequence.
+    const [watchlist, initialStocks, sensitivity, listName] = await Promise.all([
+        getWatchlistWithData(),
+        searchStocks(),
+        getSensitivity(),
+        getListName(),
+    ]);
     const needsAttention = (watchlist as WatchlistRow[]).filter(
         (r) => r.level === 'attention'
     ).length;
@@ -75,14 +84,16 @@ const Watchlist = async () => {
             <div className="flex flex-col gap-6">
                 <div className="flex items-center justify-between">
                     <div className="flex flex-col gap-1">
-                        <h2 className="watchlist-title">Watchlist</h2>
+                        <EditableListName initial={listName} />
                         <p className="text-sm text-gray-500">
                             {needsAttention > 0
                                 ? `${needsAttention} of ${watchlist.length} moved well beyond normal since you last checked.`
                                 : `Nothing unusual across ${watchlist.length} ${watchlist.length === 1 ? 'symbol' : 'symbols'}.`}
                         </p>
+                        <MarketStatusBadge />
                     </div>
                     <div className="flex items-center gap-3">
+                        <SensitivityToggle current={sensitivity} />
                         <MarkAllSeenButton rows={watchlist} />
                         <SearchCommand initialStocks={initialStocks} />
                     </div>

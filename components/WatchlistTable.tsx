@@ -242,8 +242,9 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                         <MarkSeenButton
                                             symbol={item.symbol}
                                             price={item.currentPrice}
-                                            changePercent={item.changePercent}
-                                            disabled={dead}
+                                            week52High={item.week52High}
+                                            week52Low={item.week52Low}
+                                            sigmaPct={item.sigmaDailyPct}
                                         />
                                     </TableCell>
 

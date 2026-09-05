@@ -1,5 +1,5 @@
-import type { Signal, NearMiss } from './meaningfulChange';
 
+import type { Signal, NearMiss, Sensitivity } from './meaningfulChange';
 /**
  * The shape getWatchlistWithData() returns. Shared by the server action and the
  * table so the two can't silently drift apart.
@@ -38,9 +38,11 @@ export type WatchlistRow = {
     previousClose: number | null;
     week52High: number | null;
     week52Low: number | null;
+    sensitivity: Sensitivity;
 };
 
 export type AttentionLevel = 'quiet' | 'notable' | 'attention';
+export type { Sensitivity };
 
 /** Render order. Highest attention first — the ordering IS the recommendation. */
 export const LEVEL_ORDER: readonly AttentionLevel[] = ['attention', 'notable', 'quiet'];
