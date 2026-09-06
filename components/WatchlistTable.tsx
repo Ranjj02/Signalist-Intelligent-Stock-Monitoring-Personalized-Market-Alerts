@@ -69,13 +69,17 @@
 // }
 
 'use client';
-import { Fragment, useMemo, type ReactNode } from 'react';
+
+import { Fragment, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
     Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
 import WatchlistButton from '@/components/WatchlistButton';
 import MarkSeenButton from '@/components/watchlist/MarkSeenButton';
+import Sparkline from '@/components/watchlist/Sparkline';
+import RangePopover from '@/components/watchlist/RangePopover';
+import WhyItMattersDialog from '@/components/watchlist/WhyItMattersDialog';
 import { cn, getChangeColorClass } from '@/lib/utils';
 import {
     LEVEL_META,
@@ -85,11 +89,10 @@ import {
     type WatchlistRow,
 } from '@/lib/market/rowTypes';
 
-import WhyItMattersDialog from '@/components/watchlist/WhyItMattersDialog';
-
+// Order must match the cells below exactly, or every column is mislabelled.
 const HEADERS = [
     'Company', 'Symbol', 'Price', 'Today',
-    'Since last check', 'Why it matters', 'Seen', '',
+    'Since last check', 'Attention', '52W', 'Why it matters', 'Seen', '',
 ];
 
 export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
@@ -143,18 +146,20 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                             return (
                                 <TableRow
                                     key={item.symbol}
-
                                     className={cn('table-row', dead && 'opacity-60')}
                                     onClick={() =>
                                         router.push(`/stocks/${encodeURIComponent(item.symbol)}`)
                                     }
                                 >
+                                    {/* 1. Company */}
                                     <TableCell className="pl-4 table-cell">
                                         {item.company}
                                     </TableCell>
 
+                                    {/* 2. Symbol */}
                                     <TableCell className="table-cell">{item.symbol}</TableCell>
 
+                                    {/* 3. Price */}
                                     <TableCell className="table-cell">
                                         <div className="flex flex-col">
                                             <span>{item.priceFormatted || '—'}</span>
@@ -178,15 +183,25 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                         </div>
                                     </TableCell>
 
+                                    {/* 4. Today */}
                                     <TableCell
                                         className={cn(
                                             'table-cell',
                                             !dead && getChangeColorClass(item.changePercent ?? 0)
                                         )}
                                     >
-                                        {dead ? '—' : item.changeFormatted || '—'}
+                                        <div className="flex items-center gap-2">
+                                            <span>{dead ? '—' : item.changeFormatted || '—'}</span>
+                                            {!dead && (
+                                                <Sparkline
+                                                    points={item.sparkline}
+                                                    changePercent={item.changePercent}
+                                                />
+                                            )}
+                                        </div>
                                     </TableCell>
 
+                                    {/* 5. Since last check */}
                                     <TableCell className="table-cell">
                                         {item.isNew ? (
                                             <span
@@ -211,6 +226,37 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                         )}
                                     </TableCell>
 
+                                    {/* 6. Attention — makes the sort order visible */}
+                                    <TableCell className="table-cell">
+                                        <div className="flex items-center gap-2">
+                                            <div className="h-1.5 w-14 overflow-hidden rounded-full bg-gray-800">
+                                                <div
+                                                    className={cn(
+                                                        'h-full rounded-full transition-all',
+                                                        item.level === 'attention'
+                                                            ? 'bg-amber-400'
+                                                            : item.level === 'notable'
+                                                                ? 'bg-sky-400'
+                                                                : 'bg-gray-600'
+                                                    )}
+                                                    style={{ width: `${Math.max(item.score, 3)}%` }}
+                                                />
+                                            </div>
+                                            <span
+                                                className="text-xs tabular-nums text-gray-400"
+                                                title={`${item.signals.length} signals fired`}
+                                            >
+                                                {item.score}
+                                            </span>
+                                        </div>
+                                    </TableCell>
+
+                                    {/* 7. 52W */}
+                                    <TableCell className="table-cell">
+                                        <RangePopover item={item} />
+                                    </TableCell>
+
+                                    {/* 8. Why it matters */}
                                     <TableCell className="table-cell max-w-[320px]">
                                         <div className="flex flex-col gap-1">
                                             <WhyItMattersDialog item={item} />
@@ -238,6 +284,7 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                         </div>
                                     </TableCell>
 
+                                    {/* 9. Seen */}
                                     <TableCell>
                                         <MarkSeenButton
                                             symbol={item.symbol}
@@ -245,9 +292,11 @@ export function WatchlistTable({ watchlist }: { watchlist: WatchlistRow[] }) {
                                             week52High={item.week52High}
                                             week52Low={item.week52Low}
                                             sigmaPct={item.sigmaDailyPct}
+                                            disabled={dead}
                                         />
                                     </TableCell>
 
+                                    {/* 10. Remove */}
                                     <TableCell>
                                         <WatchlistButton
                                             symbol={item.symbol}

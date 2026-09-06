@@ -17,6 +17,12 @@ export interface WatchlistSnapshotDoc extends Document {
     lastSeen52WHigh: number | null;
     lastSeen52WLow: number | null;
     lastSeenSigmaPct: number | null;
+    /** The snapshot this one replaced. Enables a single-step undo. */
+    previousSeenPrice?: number | null;
+    previousSeen52WHigh?: number | null;
+    previousSeen52WLow?: number | null;
+    previousSeenSigmaPct?: number | null;
+    previousSeenAt?: Date | null;
 }
 
 const WatchlistSnapshotSchema = new Schema<WatchlistSnapshotDoc>(
@@ -29,6 +35,11 @@ const WatchlistSnapshotSchema = new Schema<WatchlistSnapshotDoc>(
         lastSeen52WHigh: { type: Number, default: null },
         lastSeen52WLow: { type: Number, default: null },
         lastSeenSigmaPct: { type: Number, default: null },
+        previousSeenPrice: { type: Number, default: null },
+        previousSeen52WHigh: { type: Number, default: null },
+        previousSeen52WLow: { type: Number, default: null },
+        previousSeenSigmaPct: { type: Number, default: null },
+        previousSeenAt: { type: Date, default: null },
     },
     { timestamps: false }
 );

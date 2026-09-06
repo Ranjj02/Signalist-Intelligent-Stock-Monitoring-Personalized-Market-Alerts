@@ -15,7 +15,7 @@ import { redirect } from 'next/navigation';
 import { getWatchlistSymbolsByEmail } from './watchlist.actions';
 import { resilientFetchJSON, MarketDataError } from '@/lib/market/fetchWithResilience';
 import { getCached, type Freshness } from '@/lib/market/quoteCache';
-
+import { mapWithConcurrency } from '@/lib/market/mapWithConcurrency';
 const FINNHUB_BASE_URL = 'https://finnhub.io/api/v1';
 const NEXT_PUBLIC_FINNHUB_API_KEY = process.env.NEXT_PUBLIC_FINNHUB_API_KEY ?? '';
 
@@ -35,7 +35,11 @@ const NEXT_PUBLIC_FINNHUB_API_KEY = process.env.NEXT_PUBLIC_FINNHUB_API_KEY ?? '
 async function fetchJSON<T>(url: string, revalidateSeconds?: number): Promise<T> {
     return resilientFetchJSON<T>(url, {
         revalidateSeconds,
-        label: 'finnhub'
+        // Cached endpoints (profile, metrics) are fetched once an hour, so a
+        // slow response is worth waiting for. Only the uncached quote path
+        // needs the tight 6s budget.
+        timeoutMs: revalidateSeconds ? 12_000 : 6_000,
+        label: 'finnhub',
     });
 }
 
@@ -212,7 +216,13 @@ export const getStocksDetails = cache(async (symbol: string) => {
         // discard `kind`/`isRetryable` and leave callers unable to tell an
         // invalid symbol from a rate limit.
         if (error instanceof MarketDataError) {
-            if (error.kind !== 'not_found') {
+            // 404 and 429 are both expected on a free tier — a mistyped symbol
+            // and a burst limit aren't incidents worth an error-level log.
+            if (
+                error.kind !== 'not_found' &&
+                error.kind !== 'rate_limited' &&
+                error.kind !== 'unauthorized'
+            ) {
                 console.error(`Quote failed for ${cleanSymbol}:`, error.message);
             }
             throw error;
@@ -253,22 +263,28 @@ export const searchStocks = cache(
 
             if (!trimmed) {
                 // Fetch top 10 popular symbols' profiles
-                const top = POPULAR_STOCK_SYMBOLS.slice(0, 10);
-                const profiles = await Promise.all(
-                    top.map(async (sym) => {
-                        try {
-                            const url = `${FINNHUB_BASE_URL}/stock/profile2?symbol=${encodeURIComponent(
-                                sym
-                            )}&token=${token}`;
-                            // Revalidate every hour
-                            const profile = await fetchJSON<any>(url, 3600);
-                            return { sym, profile } as { sym: string; profile: any };
-                        } catch (e) {
+                // Six, not ten: this is a dropdown seed, not a feature. Fetched
+                // four at a time so it can't burst-limit the page that renders it.
+                const top = POPULAR_STOCK_SYMBOLS.slice(0, 6);
+
+                const profiles = await mapWithConcurrency(top, 4, async (sym) => {
+                    try {
+                        const url = `${FINNHUB_BASE_URL}/stock/profile2?symbol=${encodeURIComponent(
+                            sym
+                        )}&token=${token}`;
+                        const profile = await fetchJSON<any>(url, 3600);
+                        return { sym, profile };
+                    } catch (e) {
+                        // Rate limits are expected on a free tier and this is a
+                        // non-essential dropdown seed — a missing entry is fine.
+                        if (
+                            !(e instanceof MarketDataError && e.kind === 'rate_limited')
+                        ) {
                             console.error('Error fetching profile2 for', sym, e);
-                            return { sym, profile: null } as { sym: string; profile: any };
                         }
-                    })
-                );
+                        return { sym, profile: null };
+                    }
+                });
 
                 results = profiles
                     .map(({ sym, profile }) => {

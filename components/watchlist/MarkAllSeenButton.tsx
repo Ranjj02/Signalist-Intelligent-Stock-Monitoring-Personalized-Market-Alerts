@@ -3,7 +3,8 @@
 import { useTransition } from 'react';
 import { CheckCheck } from 'lucide-react';
 import { toast } from 'sonner';
-import { markWatchlistAsSeen } from '@/lib/actions/watchlist.actions';
+import { markWatchlistAsSeen, undoMarkAsSeen } from '@/lib/actions/watchlist.actions';
+import { useRouter } from 'next/navigation'; 
 import type { WatchlistRow } from '@/lib/market/rowTypes';
 
 /**
@@ -13,6 +14,7 @@ import type { WatchlistRow } from '@/lib/market/rowTypes';
  */
 export default function MarkAllSeenButton({ rows }: { rows: WatchlistRow[] }) {
     const [pending, startTransition] = useTransition();
+    const router = useRouter();
 
     const payload = rows
         .filter(
@@ -24,23 +26,45 @@ export default function MarkAllSeenButton({ rows }: { rows: WatchlistRow[] }) {
         .map((r) => ({
             symbol: r.symbol,
             price: r.currentPrice as number,
-            changePercent: r.changePercent ?? 0,
+            week52High: r.week52High,
+            week52Low: r.week52Low,
+            sigmaPct: r.sigmaDailyPct,
         }));
 
     const handleClick = () => {
         if (payload.length === 0 || pending) return;
+
         startTransition(async () => {
-            const res = await markWatchlistAsSeen(
-                rows.map((r) => ({
-                    symbol: r.symbol,
-                    price: r.currentPrice,
-                    week52High: r.week52High,
-                    week52Low: r.week52Low,
-                    sigmaPct: r.sigmaDailyPct,
-                }))
-            );
-            if (res?.success) toast.success(`Marked ${payload.length} as reviewed`);
-            else toast.error(res?.error ?? 'Could not mark as reviewed');
+            const res = await markWatchlistAsSeen(payload);
+
+            if (!res?.success) {
+                toast.error(res?.error ?? 'Could not mark as reviewed');
+                return;
+            }
+
+            // Bulk mark destroys every delta on the page. Offer the way back
+            // immediately rather than making the user find one later.
+            toast.success(`Marked ${payload.length} as reviewed`, {
+                duration: 10000,
+                action: {
+                    label: 'Undo',
+                    onClick: () => {
+                        startTransition(async () => {
+                            const undo = await undoMarkAsSeen(
+                                res.undoable ?? payload.map((p) => p.symbol)
+                            );
+                            if (undo?.success) {
+                                toast.success('Baselines restored');
+                                router.refresh();
+                            } else {
+                                toast.error(undo?.error ?? 'Could not undo');
+                            }
+                        });
+                    },
+                },
+            });
+
+            router.refresh();
         });
     };
 

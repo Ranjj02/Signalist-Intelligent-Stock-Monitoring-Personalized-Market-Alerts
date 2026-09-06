@@ -39,6 +39,21 @@ const DEFAULT_TIMEOUT_MS = 6000;
 const DEFAULT_RETRIES = 2;
 const BASE_BACKOFF_MS = 400;
 
+/**
+ * Rate-limit circuit breaker.
+ *
+ * When the provider rate-limits us, every other in-flight symbol will hit the
+ * same wall. Retrying each one independently spends the recovery window on
+ * requests we already know will fail — ten symbols become thirty doomed calls.
+ * One 429 trips a short circuit for everyone, so callers fail fast and degrade
+ * to cached values instead.
+ *
+ * Retries help with transient failures. They actively hurt with rate limits,
+ * because the constraint is shared rather than per-request.
+ */
+let rateLimitedUntil = 0;
+const CIRCUIT_OPEN_MS = 5000;
+
 function classify(status: number): FetchFailureKind {
     if (status === 429) return 'rate_limited';
     if (status === 401 || status === 403) return 'unauthorized';
@@ -73,6 +88,15 @@ export async function resilientFetchJSON<T>(
         label = 'market-data',
     } = opts;
 
+    // Fail fast if the provider recently rate-limited us. Checked once, before
+    // the retry loop — adding to the pile only lengthens the recovery window.
+    if (Date.now() < rateLimitedUntil) {
+        throw new MarketDataError(
+            'rate_limited',
+            `${label}: rate limit circuit open, skipping`
+        );
+    }
+
     let lastError: MarketDataError = new MarketDataError('network', 'unknown');
 
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -100,6 +124,8 @@ export async function resilientFetchJSON<T>(
 
             return (await res.json()) as T;
         } catch (err) {
+            // Preserve an already-typed error rather than re-wrapping it —
+            // double-wrapping loses `kind` and produces doubled labels.
             if (err instanceof MarketDataError) {
                 lastError = err;
             } else if ((err as Error)?.name === 'AbortError') {
@@ -114,6 +140,12 @@ export async function resilientFetchJSON<T>(
                 );
             }
 
+            // Trip the circuit AFTER classifying, so every other in-flight
+            // symbol fails fast instead of discovering the same wall.
+            if (lastError.kind === 'rate_limited') {
+                rateLimitedUntil = Date.now() + CIRCUIT_OPEN_MS;
+            }
+
             const canRetry = lastError.isRetryable && attempt < retries;
             if (!canRetry) break;
 
@@ -124,4 +156,9 @@ export async function resilientFetchJSON<T>(
     }
 
     throw lastError;
+}
+
+/** Test/demo helper — lets you reset the breaker without restarting. */
+export function __resetRateLimitCircuit() {
+    rateLimitedUntil = 0;
 }
